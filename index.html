@@ -7,6 +7,7 @@ button.red{background:#b3261e;color:#fff}button.gray{background:#3a4556;color:#f
 input,select{background:#0d1117;color:#fff;border:1px solid #3a4556;border-radius:6px;padding:7px;margin:2px;max-width:100%}
 .card{background:#1c2430;border:1px solid #2e3a4b;border-radius:10px;padding:10px;margin:8px 0}.card b{font-size:15px}.card small{display:block;color:#aab4c4;margin:2px 0}
 .on-dot{color:#4cd964}.ban{border-color:#b3261e}[hidden]{display:none!important}#msg{position:fixed;bottom:8px;left:16px;right:16px;background:#000d;padding:8px;border-radius:8px}
+#gbox{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}#gbox .card{max-width:420px;width:100%}
 </style></head><body>
 <h1>PSB Arena Admin</h1>
 <div id="gate"><p id="gt">Firebase से जुड़ रहे हैं...</p><button id="login" hidden>Google से Login</button></div>
@@ -15,6 +16,7 @@ input,select{background:#0d1117;color:#fff;border:1px solid #3a4556;border-radiu
  <div id="tabs"><button class="gray" data-t="users">Users</button><button class="gray" data-t="bulk">सब एक साथ</button><button class="gray" data-t="season">Season</button><button class="gray" data-t="guild">Guild</button><button class="gray" id="out">Logout</button></div>
  <input id="q" placeholder="नाम या ID खोजें"><div id="view"></div>
 </div>
+<div id="gbox" hidden><div class="card"><b>🎁 तोहफ़ा: <span id="gwho"></span></b><br><select id="gcat"></select><select id="gitem"></select><br><input id="gmsg" maxlength="80" placeholder="साथ में संदेश (ज़रूरी नहीं)" size="30"><br><button id="ggive">दें</button><button id="gtake" class="red">वापस लें</button><button id="gclose" class="gray">बंद करें</button></div></div>
 <div id="msg" hidden></div>
 <script>
 // Admin की Google ID (database.rules.json में भी यही होनी चाहिए)
@@ -24,6 +26,7 @@ const RANKS=[['Bronze',3,0,100],['Silver',3,300,130],['Gold',3,700,170],['Platin
  .flatMap(([n,c,from,step])=>Array.from({length:c},(_,i)=>[n+' '+['I','II','III','IV'][i],from+i*step]));
 const rank=p=>{let i=0;while(RANKS[i+1]&&p>=RANKS[i+1][1])i++;return RANKS[i][0]};
 const levelOf=m=>{let l=1;while(m>=15*l){m-=15*l;l++}return l},minOf=l=>15*l*(l-1)/2; // गेम जैसा ही हिसाब
+const CAT={"o":["कपड़े",["Tactical","Desert","Forest","Arctic","Crimson","Navy","Violet","Gold"]],"p":["पैंट",["Cargo","Denim","Khaki","Forest","Night","Grey","Maroon","Sand","Black Ops","Sky","Olive","Wine","Snow","Orange","Purple","Teal","Brown","Steel","Gold","Crimson"]],"g":["Gloo Skin",["Ice","Fire","Emerald","Ruby","Galaxy","Golden","Snow","Shadow","Ocean","Sakura","Toxic","Lava","Sky","Royal","Copper","Jade","Candy","Thunder","Rose","Obsidian","Dragon Fury","Azure Dragon","Angel Wings","Cyber Oni","Golden Viper","Magma Beast","Mecha Tiger","Royal Vamp","Frost Titan","Crazy Clown"]],"h":["Character",[null,"Aarohi","Vikram","Zoya","Bheem","Meera","Arjun","Raka","Kabir"]],"a":["Parachute",["तिरंगा नारंगी","हरा","नीला","Gold"]],"e":["Emote",["Wave","Dance","Clap","Salute","Spin","Jump Joy","Bow","Victory","Robot","Zombie","Boxing","Fly","Laugh","Cry","Flex","Disco","Pushup","Cheer","Think","King"]],"s":["Gun Skin",["Default","Red Dragon","Blue Ice","Golden","Neon Green"]]}; // game.js की सूची जैसी ही
 const $=id=>document.getElementById(id);let db,auth,tab='users',D={users:{},online:{},adm:{},guilds:{},season:{}},editing=false;
 function el(tag,text,cls,on){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;if(on)e.onclick=on;return e}
 function msg(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(msg.t);msg.t=setTimeout(()=>$('msg').hidden=true,3500)}
@@ -35,6 +38,16 @@ const dt=t=>t?new Date(t).toLocaleString('hi-IN'):'पता नहीं';
 function change(id,v,up){const prev=(D.adm[id]||{}).set||{},ts=Date.now();up['adm/'+id+'/set']={...prev,...v,ts};
  if('rp'in v)up['users/'+id+'/rp']=v.rp;if('crp'in v)up['users/'+id+'/crp']=v.crp;if('min'in v){up['users/'+id+'/min']=v.min;up['users/'+id+'/lvl']=levelOf(v.min)}return up}
 const apply=(up,ok)=>run(db.ref().update(up),ok);
+// coins और तोहफ़े: गेम adm/{id}/gift पढ़कर हर आदेश एक बार लागू करता है
+const gkey=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const named=()=>Object.keys(D.users).filter(i=>D.users[i]?.name);
+function send(ids,x,up={}){const k=gkey();for(const id of ids){up['adm/'+id+'/gift/'+k]=x;const c=D.users[id]?.coins;if(x.t==='coins'&&typeof c==='number')up['users/'+id+'/coins']=Math.max(0,c+x.n)}return up}
+function coins(ids,sign){const n=askNum(sign>0?'कितने coins देने हैं?':'कितने coins घटाने हैं?','');if(!n)return;if(ids.length>1&&!confirm(ids.length+' users पर लागू होगा। पक्का?'))return;apply(send(ids,{t:'coins',n:sign*n}),sign>0?'Coins भेजे ✔':'Coins घटाने का आदेश भेजा ✔')}
+let gto=[];
+function giftBox(ids,who){gto=ids;$('gwho').textContent=who;$('gmsg').value='';$('gbox').hidden=false;fillItems()}
+function fillItems(){const[,L]=CAT[$('gcat').value],s=$('gitem');s.textContent='';L.forEach((n,i)=>{if(n&&(i>0||$('gcat').value==='e'))s.appendChild(new Option(n,i))})}
+function giftSend(t){const cat=$('gcat').value,i=+$('gitem').value,name=CAT[cat][1][i];if(!confirm((t==='item'?'तोहफ़ा दें: ':'वापस लें: ')+name+' → '+$('gwho').textContent+'?'))return;
+ const x={t,cat,i},m=$('gmsg').value.trim();if(m)x.m=m.slice(0,80);apply(send(gto,x),t==='item'?'तोहफ़ा भेजा ✔':'वापस लेने का आदेश भेजा ✔');$('gbox').hidden=true}
 function removeUser(id,name){if(!confirm(name+' ('+id+') को हमेशा के लिए delete करें?'))return;const up={['users/'+id]:null,['online/'+id]:null,['req/'+id]:null,['adm/'+id]:{del:Date.now()}};
  for(const[g,v]of Object.entries(D.guilds)){if(!v)continue;if(v.o===id){const next=Object.keys(v.m||{}).find(k=>k!==id);if(next){up['guilds/'+g+'/o']=next;up['guilds/'+g+'/m/'+id]=null}else up['guilds/'+g]=null}else{if(v.m?.[id])up['guilds/'+g+'/m/'+id]=null;if(v.r?.[id])up['guilds/'+g+'/r/'+id]=null}}
  apply(up,'Delete हो गया')}
@@ -43,12 +56,16 @@ function userCard(id,u){const a=D.adm[id]||{},on=!!D.online[id],c=el('div',undef
  c.appendChild(el('small','B.R: '+rank(u.rp||0)+' ('+(u.rp||0)+' RP) · C.S: '+rank(u.crp||0)+' ('+(u.crp||0)+' RP)'));
  c.appendChild(el('small',on?'● अभी online':'आख़िरी बार online: '+dt(u.last||u.t),on?'on-dot':''));
  const set=(label,key,cur)=>el('button',label,'',()=>{const n=askNum(label+' (अभी '+cur+')',cur);if(n===null)return;apply(change(id,{[key]:key==='min'?minOf(Math.max(1,n)):n},{}))});
+ c.appendChild(el('small','💰 Coins: '+(typeof u.coins==='number'?u.coins:'पता नहीं (खिलाड़ी ने नया गेम नहीं खोला)')));
+ c.appendChild(el('button','💰 Coins दें','',()=>coins([id],1)));c.appendChild(el('button','💰 Coins घटाएँ','',()=>coins([id],-1)));c.appendChild(el('button','🎁 तोहफ़ा','',()=>giftBox([id],u.name||id)));
  c.appendChild(set('Level','min',u.lvl||1));c.appendChild(set('B.R RP','rp',u.rp||0));c.appendChild(set('C.S RP','crp',u.crp||0));
  c.appendChild(el('button',a.noads?'Ads चालू करें':'Ads बंद करें','gray',()=>run(db.ref('adm/'+id+'/noads').set(a.noads?null:true))));
  c.appendChild(el('button',a.ban?'Unban':'Ban','red',()=>run(db.ref('adm/'+id+'/ban').set(a.ban?null:true))));c.appendChild(el('button','Delete','red',()=>removeUser(id,u.name||'-')));return c}
 function viewUsers(v){const q=$('q').value.toLowerCase();const L=Object.entries(D.users).filter(([id,u])=>u&&u.name&&(u.name+' '+id).toLowerCase().includes(q)).sort((a,b)=>(b[1].last||b[1].t||0)-(a[1].last||a[1].t||0));
  if(!L.length)v.appendChild(el('p','कोई user नहीं'));L.slice(0,200).forEach(([id,u])=>v.appendChild(userCard(id,u)));if(L.length>200)v.appendChild(el('p','और '+(L.length-200)+' users: खोजकर देखें'))}
-function viewBulk(v){const c=el('div',undefined,'card');c.appendChild(el('b','सभी users का एक साथ घटाएँ'));
+function viewBulk(v){const gc=el('div',undefined,'card');gc.appendChild(el('b','सभी users को Coins / तोहफ़ा'));
+ gc.appendChild(el('button','सबको Coins दें','',()=>coins(named(),1)));gc.appendChild(el('button','सबके Coins घटाएँ','red',()=>coins(named(),-1)));gc.appendChild(el('button','🎁 सबको तोहफ़ा','',()=>giftBox(named(),'सभी '+named().length+' users')));v.appendChild(gc);
+ const c=el('div',undefined,'card');c.appendChild(el('b','सभी users का एक साथ घटाएँ'));
  const go=(label,key,fn)=>c.appendChild(el('button',label,'red',()=>{const n=askNum(label+': कितना घटाना है?','');if(!n)return;const ids=Object.keys(D.users).filter(i=>D.users[i]?.name);if(!confirm(ids.length+' users पर लागू होगा। पक्का?'))return;const up={};ids.forEach(i=>change(i,{[key]:fn(D.users[i],n)},up));apply(up,ids.length+' users बदल गए')}));
  go('B.R RP','rp',(u,n)=>Math.max(0,(u.rp||0)-n));go('C.S RP','crp',(u,n)=>Math.max(0,(u.crp||0)-n));go('Level','min',(u,n)=>minOf(Math.max(1,(u.lvl||1)-n)));v.appendChild(c)}
 function viewSeason(v){for(const[k,label]of[['br','B.R'],['cs','C.S']]){const s=D.season[k]||{n:1},c=el('div',undefined,'card');c.appendChild(el('b',label+' Season '+s.n));c.appendChild(el('small',s.ts?'शुरू हुआ: '+dt(s.ts):'पहला season'));
@@ -75,6 +92,7 @@ window.onFB=()=>{auth=firebase.auth();db=firebase.database();let started=false;
  $('out').onclick=()=>auth.signOut().then(()=>location.reload());
  auth.onAuthStateChanged(u=>{const ok=!!u&&u.emailVerified&&u.email===ADMIN;$('gate').hidden=ok;$('app').hidden=!ok;$('login').hidden=ok;
   $('gt').textContent=u&&!ok?u.email+' को admin की अनुमति नहीं है':'Admin Google account से login करें';if(u&&!ok)auth.signOut();if(ok&&!started){started=true;start();draw()}})};
+for(const[k,[n]]of Object.entries(CAT))$('gcat').appendChild(new Option(n,k));$('gcat').onchange=fillItems;$('ggive').onclick=()=>giftSend('item');$('gtake').onclick=()=>giftSend('take');$('gclose').onclick=()=>$('gbox').hidden=true;
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(t){tab=t;draw()}};$('q').oninput=draw;
 setTimeout(()=>{if(!db)$('gt').textContent='Firebase load नहीं हुआ (internet / ad-blocker जाँचें)'},12000);
 </script>
