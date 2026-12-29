@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>PSB Arena Admin</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#12171f;color:#e8ecf2;font:14px system-ui,sans-serif;padding:0 16px 40px}
+h1{font-size:20px;color:#f3cd7a}button{background:#d9920f;color:#1b1405;border:0;border-radius:6px;padding:7px 12px;font-weight:700;margin:2px;cursor:pointer}
+button.red{background:#b3261e;color:#fff}button.gray{background:#3a4556;color:#fff}button.on{outline:2px solid #fff}
+input,select{background:#0d1117;color:#fff;border:1px solid #3a4556;border-radius:6px;padding:7px;margin:2px;max-width:100%}
+.card{background:#1c2430;border:1px solid #2e3a4b;border-radius:10px;padding:10px;margin:8px 0}.card b{font-size:15px}.card small{display:block;color:#aab4c4;margin:2px 0}
+.on-dot{color:#4cd964}.ban{border-color:#b3261e}[hidden]{display:none!important}#msg{position:fixed;bottom:8px;left:16px;right:16px;background:#000d;padding:8px;border-radius:8px}
+</style></head><body>
+<h1>PSB Arena Admin</h1>
+<div id="gate"><p id="gt">Firebase से जुड़ रहे हैं...</p><button id="login" hidden>Google से Login</button></div>
+<div id="app" hidden>
+ <div id="stat" class="card"></div>
+ <div id="tabs"><button class="gray" data-t="users">Users</button><button class="gray" data-t="bulk">सब एक साथ</button><button class="gray" data-t="season">Season</button><button class="gray" data-t="guild">Guild</button><button class="gray" id="out">Logout</button></div>
+ <input id="q" placeholder="नाम या ID खोजें"><div id="view"></div>
+</div>
+<div id="msg" hidden></div>
+<script>
+// Admin की Google ID (database.rules.json में भी यही होनी चाहिए)
+const ADMIN='singhvishvanath69@gmail.com';
+const CRESTS=['⚔️','🛡️','🦅','🐉','🔥','👑','🐯','⭐'];
+const RANKS=[['Bronze',3,0,100],['Silver',3,300,130],['Gold',3,700,170],['Platinum',4,1200,150],['Diamond',4,1800,200],['Master',4,2600,250],['Grandmaster',4,3600,350],['Pro Grandmaster',4,5000,500],['Legend',4,7000,600],['Mythic',4,9400,700],['Champion',4,12200,800],['Titan',4,15400,900],['God of War',4,19000,1000]]
+ .flatMap(([n,c,from,step])=>Array.from({length:c},(_,i)=>[n+' '+['I','II','III','IV'][i],from+i*step]));
+const rank=p=>{let i=0;while(RANKS[i+1]&&p>=RANKS[i+1][1])i++;return RANKS[i][0]};
+const levelOf=m=>{let l=1;while(m>=15*l){m-=15*l;l++}return l},minOf=l=>15*l*(l-1)/2; // गेम जैसा ही हिसाब
+const $=id=>document.getElementById(id);let db,auth,tab='users',D={users:{},online:{},adm:{},guilds:{},season:{}},editing=false;
+function el(tag,text,cls,on){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;if(on)e.onclick=on;return e}
+function msg(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(msg.t);msg.t=setTimeout(()=>$('msg').hidden=true,3500)}
+const fail=e=>msg('नहीं हुआ: '+(e&&e.message||e));
+const run=(p,ok)=>p.then(()=>msg(ok||'हो गया ✔')).catch(fail);
+function askNum(t,def){const v=prompt(t,def);if(v===null)return null;const n=Number(v);if(!Number.isFinite(n)||n<0){msg('सही संख्या लिखें');return null}return Math.round(n)}
+const dt=t=>t?new Date(t).toLocaleString('hi-IN'):'पता नहीं';
+// एक खिलाड़ी का rank/level बदलना: गेम adm/ से पढ़ता है, users/ में तुरंत दिखता है
+function change(id,v,up){const prev=(D.adm[id]||{}).set||{},ts=Date.now();up['adm/'+id+'/set']={...prev,...v,ts};
+ if('rp'in v)up['users/'+id+'/rp']=v.rp;if('crp'in v)up['users/'+id+'/crp']=v.crp;if('min'in v){up['users/'+id+'/min']=v.min;up['users/'+id+'/lvl']=levelOf(v.min)}return up}
+const apply=(up,ok)=>run(db.ref().update(up),ok);
+function removeUser(id,name){if(!confirm(name+' ('+id+') को हमेशा के लिए delete करें?'))return;const up={['users/'+id]:null,['online/'+id]:null,['req/'+id]:null,['adm/'+id]:{del:Date.now()}};
+ for(const[g,v]of Object.entries(D.guilds)){if(!v)continue;if(v.o===id){const next=Object.keys(v.m||{}).find(k=>k!==id);if(next){up['guilds/'+g+'/o']=next;up['guilds/'+g+'/m/'+id]=null}else up['guilds/'+g]=null}else{if(v.m?.[id])up['guilds/'+g+'/m/'+id]=null;if(v.r?.[id])up['guilds/'+g+'/r/'+id]=null}}
+ apply(up,'Delete हो गया')}
+function userCard(id,u){const a=D.adm[id]||{},on=!!D.online[id],c=el('div',undefined,'card'+(a.ban?' ban':''));
+ c.appendChild(el('b',(u.name||'-')+(a.ban?'  ⛔ BAN':'')+(a.noads?'  🚫 Ads बंद':'')));c.appendChild(el('small','ID: '+id+' · Level '+(u.lvl||1)+(u.g?' · Guild: '+u.g:'')));
+ c.appendChild(el('small','B.R: '+rank(u.rp||0)+' ('+(u.rp||0)+' RP) · C.S: '+rank(u.crp||0)+' ('+(u.crp||0)+' RP)'));
+ c.appendChild(el('small',on?'● अभी online':'आख़िरी बार online: '+dt(u.last||u.t),on?'on-dot':''));
+ const set=(label,key,cur)=>el('button',label,'',()=>{const n=askNum(label+' (अभी '+cur+')',cur);if(n===null)return;apply(change(id,{[key]:key==='min'?minOf(Math.max(1,n)):n},{}))});
+ c.appendChild(set('Level','min',u.lvl||1));c.appendChild(set('B.R RP','rp',u.rp||0));c.appendChild(set('C.S RP','crp',u.crp||0));
+ c.appendChild(el('button',a.noads?'Ads चालू करें':'Ads बंद करें','gray',()=>run(db.ref('adm/'+id+'/noads').set(a.noads?null:true))));
+ c.appendChild(el('button',a.ban?'Unban':'Ban','red',()=>run(db.ref('adm/'+id+'/ban').set(a.ban?null:true))));c.appendChild(el('button','Delete','red',()=>removeUser(id,u.name||'-')));return c}
+function viewUsers(v){const q=$('q').value.toLowerCase();const L=Object.entries(D.users).filter(([id,u])=>u&&u.name&&(u.name+' '+id).toLowerCase().includes(q)).sort((a,b)=>(b[1].last||b[1].t||0)-(a[1].last||a[1].t||0));
+ if(!L.length)v.appendChild(el('p','कोई user नहीं'));L.slice(0,200).forEach(([id,u])=>v.appendChild(userCard(id,u)));if(L.length>200)v.appendChild(el('p','और '+(L.length-200)+' users: खोजकर देखें'))}
+function viewBulk(v){const c=el('div',undefined,'card');c.appendChild(el('b','सभी users का एक साथ घटाएँ'));
+ const go=(label,key,fn)=>c.appendChild(el('button',label,'red',()=>{const n=askNum(label+': कितना घटाना है?','');if(!n)return;const ids=Object.keys(D.users).filter(i=>D.users[i]?.name);if(!confirm(ids.length+' users पर लागू होगा। पक्का?'))return;const up={};ids.forEach(i=>change(i,{[key]:fn(D.users[i],n)},up));apply(up,ids.length+' users बदल गए')}));
+ go('B.R RP','rp',(u,n)=>Math.max(0,(u.rp||0)-n));go('C.S RP','crp',(u,n)=>Math.max(0,(u.crp||0)-n));go('Level','min',(u,n)=>minOf(Math.max(1,(u.lvl||1)-n)));v.appendChild(c)}
+function viewSeason(v){for(const[k,label]of[['br','B.R'],['cs','C.S']]){const s=D.season[k]||{n:1},c=el('div',undefined,'card');c.appendChild(el('b',label+' Season '+s.n));c.appendChild(el('small',s.ts?'शुरू हुआ: '+dt(s.ts):'पहला season'));
+  c.appendChild(el('button','नया '+label+' Season शुरू करें','',()=>{const keep=askNum('पुराने rank points का कितना % बचे? (0 से 100)',50);if(keep===null)return;if(keep>100)return msg('0 से 100 के बीच');if(!confirm(label+' Season '+(s.n+1)+' शुरू करें? सबके points '+keep+'% रह जाएँगे।'))return;
+   const key=k==='br'?'rp':'crp',up={['config/season/'+k]:{n:s.n+1,keep,ts:Date.now()}};
+   // खिलाड़ी का गेम खुद घटाता है; यहाँ सिर्फ़ सूची में तुरंत दिखाने के लिए
+   for(const[i,u]of Object.entries(D.users))if(u?.name){up['users/'+i+'/'+key]=Math.floor((u[key]||0)*keep/100)}
+   apply(up,'नया season शुरू ✔')}));v.appendChild(c)}}
+function viewGuild(v){const L=Object.entries(D.guilds).filter(([,g])=>g&&g.n).filter(([,g])=>g.n.toLowerCase().includes($('q').value.toLowerCase()));v.appendChild(el('p','कुल Guild: '+L.length));
+ for(const[id,g]of L){const c=el('div',undefined,'card'),m=g.m||{};c.appendChild(el('b',(CRESTS[g.c]||CRESTS[0])+' '+g.n));c.appendChild(el('small','मालिक: '+(m[g.o]?.n||'-')+' ('+g.o+') · सदस्य '+Object.keys(m).length+'/30 · Level चाहिए '+(g.lv||1)));
+  const ref=db.ref('guilds/'+id);
+  c.appendChild(el('button','नाम बदलें','',()=>{const n=(prompt('नया नाम',g.n)||'').trim().slice(0,16);if(n.length>=3)run(ref.child('n').set(n))}));
+  c.appendChild(el('button','Logo बदलें','',()=>run(ref.child('c').set(((g.c||0)+1)%CRESTS.length))));
+  const sel=el('select');sel.appendChild(new Option('नया मालिक चुनें',''));for(const[u,x]of Object.entries(m))if(u!==g.o)sel.appendChild(new Option(x.n+' ('+u+')',u));sel.onchange=()=>{if(sel.value&&confirm('मालिक बदलें?'))run(ref.child('o').set(sel.value))};c.appendChild(sel);
+  for(const[u,x]of Object.entries(m))if(u!==g.o)c.appendChild(el('button','✖ '+x.n,'gray',()=>{if(confirm(x.n+' को Guild से हटाएँ?'))run(ref.child('m/'+u).remove())}));
+  c.appendChild(el('button','Guild delete','red',()=>{if(confirm(g.n+' delete करें?'))run(ref.remove())}));v.appendChild(c)}}
+function draw(){const v=$('view');v.textContent='';[...$('tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.t===tab));$('q').hidden=tab==='bulk'||tab==='season';
+ const U=Object.values(D.users).filter(u=>u&&u.name).length,day=Date.now()-864e5;$('stat').textContent='कुल users: '+U+' · अभी online: '+Object.keys(D.online).length+' · 24 घंटे में आए: '+Object.values(D.users).filter(u=>u&&u.last>day).length+' · Guild: '+Object.keys(D.guilds).length;
+ ({users:viewUsers,bulk:viewBulk,season:viewSeason,guild:viewGuild})[tab](v)}
+let soon;const redraw=()=>{clearTimeout(soon);soon=setTimeout(()=>{if(document.activeElement?.tagName!=='SELECT')draw()},400)};
+function start(){for(const[k,path]of[['users','users'],['online','online'],['adm','adm'],['guilds','guilds'],['season','config/season']])db.ref(path).on('value',s=>{D[k]=s.val()||{};redraw()},fail)}
+window.onFB=()=>{auth=firebase.auth();db=firebase.database();let started=false;
+ $('login').onclick=()=>auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(fail);
+ $('out').onclick=()=>auth.signOut().then(()=>location.reload());
+ auth.onAuthStateChanged(u=>{const ok=!!u&&u.emailVerified&&u.email===ADMIN;$('gate').hidden=ok;$('app').hidden=!ok;$('login').hidden=ok;
+  $('gt').textContent=u&&!ok?u.email+' को admin की अनुमति नहीं है':'Admin Google account से login करें';if(u&&!ok)auth.signOut();if(ok&&!started){started=true;start();draw()}})};
+$('tabs').onclick=e=>{const t=e.target.dataset.t;if(t){tab=t;draw()}};$('q').oninput=draw;
+setTimeout(()=>{if(!db)$('gt').textContent='Firebase load नहीं हुआ (internet / ad-blocker जाँचें)'},12000);
+</script>
+<script src="firebase-config.js"></script>
+</body></html>
